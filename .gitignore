@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+*.log
+*.tmp
+deliverables/
+
+.env*
+data_live/
+data_audit/
+figures/
+*.csv

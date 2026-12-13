@@ -1,0 +1,10 @@
+{
+  "version": "t04a_ep50_lowvol50_v3",
+  "research": {
+    "ep_weight": 0.5,
+    "lowvol_weight": 0.5
+  },
+  "factor": {
+    "window": 60
+  }
+}
