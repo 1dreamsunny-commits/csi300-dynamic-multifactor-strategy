@@ -1,4 +1,4 @@
-"""回测净值、月度热力图、归因瀑布图、仓位配置与稳健性图表绘制脚本。"""
+# 绘制回测图表
 
 import sys as _sys
 from pathlib import Path as _Path

@@ -1,4 +1,4 @@
-"""2026 年连续影子净值续算与月度目标建仓清单导出脚本。"""
+"""续算影子组合"""
 
 import sys as _sys
 from pathlib import Path as _Path

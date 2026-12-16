@@ -1,4 +1,4 @@
-"""2015.05-2025.12 月度横截面 OLS 收益归因与累计净值闭合检验脚本。"""
+# 分解月度收益
 
 import sys as _sys
 from pathlib import Path as _Path
@@ -137,7 +137,7 @@ def main():
     codes = {r["ts_code"] for r in panel} | {r["ts_code"] for r in trades}
     prices, sources = load_prices(codes)
 
-    # Match the same conditional exit quotes used in the historical ledger.
+    # 补齐退出股行情
     overlay = SOURCE / "local_exit_overlay.json"
     sources.append(overlay)
     for row in json.loads(overlay.read_text(encoding="utf-8"))["rows"]:
@@ -180,7 +180,7 @@ def main():
             y.append(vs[end][1] / vs[ed][0] - 1.0)
         if len(rows) < 50:
             raise ValueError(f"Insufficient matched cross section {rm}")
-        # No momentum estimate exists in the first three months.
+        # 前三个月不计动量
         fallback = {r["mom_fallback"] for r in rows}
         if fallback not in ({"True"}, {"False"}):
             raise ValueError(f"Inconsistent fallback flags for {rm}")

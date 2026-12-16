@@ -1,4 +1,4 @@
-"""对照组合持仓离线重建脚本：根据归档因子面板复算 EP 基准与静态对照持仓。"""
+# 重建对照持仓
 
 import csv
 from collections import defaultdict

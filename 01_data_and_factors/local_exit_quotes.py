@@ -1,4 +1,4 @@
-"""2015-2018 早期退出沪市成分股条件桥接行情读取模块。"""
+# 补充退出股行情
 
 import sys as _sys
 from pathlib import Path as _Path

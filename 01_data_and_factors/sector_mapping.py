@@ -1,4 +1,4 @@
-"""中证/GICS 一级行业映射（91子行业至11大类）与单行业上限选股模块。"""
+# 映射一级行业
 
 from __future__ import annotations
 

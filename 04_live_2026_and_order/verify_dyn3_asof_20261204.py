@@ -1,4 +1,4 @@
-"""2026-12-04 首次模拟建仓权重与 12 月逐日净值独立复算核验脚本。"""
+# 核对模拟持仓与净值
 
 import sys as _sys
 from pathlib import Path as _Path

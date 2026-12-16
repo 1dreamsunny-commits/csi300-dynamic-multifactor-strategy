@@ -1,4 +1,4 @@
-"""截至 2026-12-04 收盘的连续影子续算与首次模拟建仓清单导出脚本。"""
+# 生成模拟建仓目标
 
 import sys as _sys
 from pathlib import Path as _Path

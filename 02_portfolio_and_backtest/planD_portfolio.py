@@ -1,4 +1,4 @@
-"""第二层 60 日逆波动率 10% 封顶配权与第三层 20 日影子波控股债金仓位计算模块。"""
+# 计算个股权重与股票仓位
 
 import sys as _sys
 from pathlib import Path as _Path

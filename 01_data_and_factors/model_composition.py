@@ -1,4 +1,4 @@
-"""横截面平均名次百分位标准化与多因子打分合成模块。"""
+# 合成因子得分
 
 import sys as _sys
 from pathlib import Path as _Path

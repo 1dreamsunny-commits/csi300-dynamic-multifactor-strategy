@@ -1,4 +1,4 @@
-"""私募四档费率净收益测算与基于历史 ADV20 的资金容量情景估算脚本。"""
+# 测算费后收益与容量
 
 from __future__ import annotations
 
@@ -269,7 +269,7 @@ def plot_t07(fee_curves_19: dict[str, list[float]], dates_19: list[str], cap_inf
 
 
 def product_window(ledger):
-    """Start fee accrual at 1, without liquidating the 2018 positions."""
+    # 承接原持仓计费
     base = [r for r in ledger if r["date"].startswith("201812")][-1]
     scale = float(base["nav"])
     return [dict(r, nav=float(r["nav"]) / scale) for r in ledger if r["date"] >= "20190101"]

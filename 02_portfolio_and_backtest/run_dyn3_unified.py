@@ -1,4 +1,4 @@
-"""策略主回测脚本：实现三阶段动态三因子选股、行业上限与统一22资产账本回测及对账。"""
+# 回测主策略与对照组合
 
 import sys as _sys
 from pathlib import Path as _Path
@@ -150,8 +150,7 @@ def prepare() -> None:
                 )
             )
 
-        # Fixed 40/40/20 comparator uses raw momentum and no sector cap.
-        # It admits stocks with a valid price signal even if volatility is missing.
+        # 静态对照使用普通动量
         pool = [r for r in enriched if r["mom"] is not None]
         cold = len(pool) < 20
         if cold:

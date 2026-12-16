@@ -1,4 +1,4 @@
-"""沪深300补充行情、停牌、涨跌停与财报版本下载脚本。"""
+"""下载补充行情与财报"""
 
 import sys as _sys
 from pathlib import Path as _Path

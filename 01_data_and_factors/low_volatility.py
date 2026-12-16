@@ -1,4 +1,4 @@
-"""个股 60 日已实现波动率计算模块。"""
+# 计算个股波动率
 
 import sys as _sys
 from pathlib import Path as _Path

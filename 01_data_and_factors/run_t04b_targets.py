@@ -1,4 +1,4 @@
-"""2015-2025 沪深300月度资格筛选与 EP 因子面板生成脚本。"""
+# 筛选月度候选股
 
 from __future__ import annotations
 
@@ -284,7 +284,7 @@ def main() -> None:
 
     first_prior_path = ROOT / "data_audit" / "delayed_start_2015" / "first_signal_scores.csv"
     archived_panel = OUT_DIR / "all_period_eligibility_scores.csv"
-    # Historical snapshots are optional cross-checks, not inputs to scoring.
+    # 历史快照仅供核对
     archived_rows = read_csv(archived_panel) if archived_panel.exists() else []
     first_prior_rows = (read_csv(first_prior_path) if first_prior_path.exists() else
                         [r for r in archived_rows if r["formation_date"] == "20150430"])

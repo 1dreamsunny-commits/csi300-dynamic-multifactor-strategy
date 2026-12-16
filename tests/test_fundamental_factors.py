@@ -1,5 +1,3 @@
-"""基础财报公告日校验与因子计算单元测试。"""
-
 from __future__ import annotations
 
 

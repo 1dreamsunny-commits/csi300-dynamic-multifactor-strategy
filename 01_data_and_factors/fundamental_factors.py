@@ -1,4 +1,4 @@
-"""基础数据与财报处理模块：交易日历、公告日校验与 TTM 财报口径计算。"""
+# 按公告日计算财务因子
 
 from __future__ import annotations
 

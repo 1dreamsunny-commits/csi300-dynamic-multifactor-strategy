@@ -1,4 +1,4 @@
-"""月度有效股票池筛选与目标权重构建工具。"""
+# 生成目标持仓
 
 from __future__ import annotations
 

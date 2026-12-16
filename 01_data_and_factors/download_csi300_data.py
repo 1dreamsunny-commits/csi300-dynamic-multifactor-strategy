@@ -1,4 +1,4 @@
-"""沪深300历史成分权重、行情与财报 Tushare 下载脚本。"""
+"""下载沪深300基础数据"""
 
 import sys as _sys
 from pathlib import Path as _Path

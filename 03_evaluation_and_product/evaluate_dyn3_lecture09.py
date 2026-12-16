@@ -1,4 +1,4 @@
-"""绩效评估（Sortino/CVaR.95）、40组504日配对子区间检验与集中度诊断脚本。"""
+# 评估绩效与稳健性
 
 from __future__ import annotations
 
@@ -106,7 +106,7 @@ PERIODS = (("201505", "202512", 128), ("201505", "201812", 44), ("201901", "2025
 
 
 def segment(dates, returns, start, end):
-    # Returns are calculated BEFORE slicing so the first overnight P&L survives.
+    # 先算收益再分段
     from bisect import bisect_left, bisect_right
     lo = bisect_left(dates, start + "01")
     hi = bisect_right(dates, end + "31")

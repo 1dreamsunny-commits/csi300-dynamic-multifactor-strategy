@@ -1,4 +1,4 @@
-"""项目路径注册模块：将各阶段子目录加入模块搜索路径。"""
+# 注册模块路径
 
 import sys
 from pathlib import Path

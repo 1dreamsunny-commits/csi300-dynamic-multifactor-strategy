@@ -1,4 +1,4 @@
-"""2015-2018 历史行情与财务数据扩展及格式转换脚本。"""
+"""补齐早期历史数据"""
 
 import sys as _sys
 from pathlib import Path as _Path
