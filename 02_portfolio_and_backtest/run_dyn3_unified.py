@@ -108,6 +108,7 @@ def prepare() -> None:
     store = FullAccrualStore(calendar, DEFAULT_DATA_ROOT)
     sec_map = load_sector_map()
     sources.append(STOCK_BASIC_PATH)
+    static_rows = []
     factors = []
     targets = []
     coverage = []
@@ -148,6 +149,21 @@ def prepare() -> None:
                     fwd=fwd,
                 )
             )
+
+        # Fixed 40/40/20 comparator uses raw momentum and no sector cap.
+        # It admits stocks with a valid price signal even if volatility is missing.
+        pool = [r for r in enriched if r["mom"] is not None]
+        cold = len(pool) < 20
+        if cold:
+            pool = enriched
+        value = _rank(pool, "ep_raw")
+        quality = rank_within_groups(pool, "neg_accrual_raw", "comp_type")
+        trend = {} if cold else _rank(pool, "mom")
+        for row in pool:
+            code = row["ts_code"]
+            static_rows.append(dict(return_month=rm, formation_date=fd, exec_date=exec_date,
+                                    ts_code=code, vol_daily=row["vol_daily"], mom_fallback=cold,
+                                    ep_score=value[code], acc_score=quality[code], mom_score=trend.get(code)))
 
         eligible = [r for r in enriched if r["ramom"] is not None]
         fallback = len(eligible) < 20
@@ -261,6 +277,9 @@ def prepare() -> None:
         if rm.endswith("12"):
             print("Factors prepared", rm, f"w=({w_ep:.2f},{w_ac:.2f},{w_mo:.2f})", flush=True)
 
+    controls = ROOT / "data_audit/planD_unified_20261203"
+    controls.mkdir(parents=True, exist_ok=True)
+    write_csv(controls / "factors.csv", static_rows)
     save("factors.csv", factors)
     save("stock_targets.csv", targets)
     save("coverage.csv", coverage)
@@ -400,12 +419,16 @@ def run() -> None:
         qmap[r["return_month"]][r["ts_code"]] = float(r["q"])
         meta[r["return_month"]] = (r["formation_date"], r["exec_date"])
 
+    from rebuild_controls import DEST, rebuild
+    rebuild(False)
+    rebuild(True)
     epmap = defaultdict(dict)
-    for r in read_csv(ROOT / "experiments/momentum_alpha_20261202/targets.csv"):
-        if r["model"] == "ep_only":
-            epmap[r["return_month"]][r["ts_code"]] = float(r["target_weight"])
-
-    codes = {c for x in [qmap, epmap] for wm in x.values() for c in wm} | {"600642.SH", "600027.SH", "600376.SH"}
+    fixed = defaultdict(dict)
+    for r in read_csv(DEST / "targets.csv"):
+        epmap[r["return_month"]][r["ts_code"]] = float(r["target_weight"])
+    for r in read_csv(DEST / "stock_targets.csv"):
+        fixed[r["return_month"]][r["ts_code"]] = float(r["q"])
+    codes = {c for x in [qmap, epmap, fixed] for wm in x.values() for c in wm} | {"600642.SH", "600027.SH", "600376.SH"}
     print("Loading trading inputs for", len(codes), "stocks", flush=True)
     market = MarketDataAdapter.from_csi300_root(codes, data_root=DEFAULT_DATA_ROOT, min_year=2015, max_year=2025)
     from local_exit_quotes import apply_local_exit_quotes
@@ -424,76 +447,86 @@ def run() -> None:
             out.append(dict(return_month=rm, exec_date=meta[rm][1], end_date=by_month[rm][-1], exposure=1.0, targets=weights))
         return out
 
-    shadow = run_backtest(schedule("201505", qmap), market, calendar, CostConfig())
-    save("shadow_daily.csv", shadow["daily_nav"])
-    save("shadow_trades.csv", shadow["trades"])
+    def risk_schedule(weights, folder):
+        shadow = run_backtest(schedule("201505", weights), market, calendar, CostConfig())
+        write_csv(folder / "shadow_daily.csv", shadow["daily_nav"])
+        write_csv(folder / "shadow_trades.csv", shadow["trades"])
 
-    cmap = {}
-    signals = []
-    for rm, (fd, ed) in sorted(meta.items()):
-        hist = [r for r in shadow["daily_nav"] if r["date"] <= fd]
-        if len(hist) < 21:
-            info = dict(C=1.0, sigma_ann=None, signal_date=fd, observations=max(0, len(hist) - 1), warmup=True)
-        else:
-            info = shadow_exposure(hist, fd)
-            info["warmup"] = False
-        cmap[rm] = info["C"]
-        signals.append(dict(return_month=rm, exec_date=ed, **info))
-    save("exposure_schedule.csv", signals)
+        cmap = {}
+        signals = []
+        for rm, (fd, ed) in sorted(meta.items()):
+            hist = [r for r in shadow["daily_nav"] if r["date"] <= fd]
+            if len(hist) < 21:
+                info = dict(C=1.0, sigma_ann=None, signal_date=fd, observations=max(0, len(hist) - 1), warmup=True)
+            else:
+                info = shadow_exposure(hist, fd)
+                info["warmup"] = False
+            cmap[rm] = info["C"]
+            signals.append(dict(return_month=rm, exec_date=ed, **info))
+        write_csv(folder / "exposure_schedule.csv", signals)
+        return cmap
+
+    cmap = risk_schedule(qmap, OUT)
+    controls = ROOT / "data_audit/planD_unified_20261203"
+    fixed_cmap = risk_schedule(fixed, controls)
 
     summary = []
     yearly_rows = []
     checks = {}
     account_rows = []
 
-    for start in ["201505", "201601", "201901"]:
-        for bp in [5, 10]:
-            cfg = CostConfig(slippage_rate=bp / 10000)
-            for name, q, cm, safe in [
-                ("ep_only", epmap, None, False),
-                ("dyn3_cash", qmap, cmap, False),
-                ("dyn3_bond50_gold50", qmap, cmap, True),
-            ]:
-                sched = schedule(start, q, cm, safe)
-                result = run_backtest(sched, market, calendar, cfg)
-                monthly_recon = independent_reconstruct_ledger(result["monthly"], result["trades"], result["holdings"])
-                day_recon = annotate_and_reconstruct(result, market, sched)
-                key = f"{start}_{name}_{bp}bp"
-                checks[key] = dict(monthly=monthly_recon, daily=day_recon)
-                metrics = compute_metrics(result["monthly"], result["daily_nav"])
-                returns = [
-                    b / a - 1.0
-                    for a, b in zip([1.0] + [r["nav"] for r in result["daily_nav"][:-1]], [r["nav"] for r in result["daily_nav"]])
-                ]
-                assert abs(metrics["sharpe_daily"] - statistics.mean(returns) / statistics.stdev(returns) * math.sqrt(252)) < 1e-10
-                metrics.update(
-                    calmar_daily=(metrics["annualized_return"] / abs(metrics["max_drawdown_daily"]))
-                    if metrics["max_drawdown_daily"] < 0
-                    else 0.0,
-                    cagr_trading_days=(1.0 + metrics["total_return"]) ** (252.0 / len(returns)) - 1.0,
-                    annual_arithmetic_mean=statistics.mean(returns) * 252.0,
-                    daily_sharpe=statistics.mean(returns) / statistics.stdev(returns),
-                    avg_equity_weight=statistics.mean(r["stock_weight"] for r in result["daily_nav"]),
-                    avg_bond_weight=statistics.mean(r["bond_weight"] for r in result["daily_nav"]),
-                    avg_gold_weight=statistics.mean(r["gold_weight"] for r in result["daily_nav"]),
-                )
-                summary.append(dict(horizon=start + "-202512", strategy=name, slippage_bp=bp, etf_cost_bp=6, **metrics))
-                if bp == 5:
-                    yearly_rows.append(dict(horizon=start + "-202512", strategy=name, **yearly_returns(result["daily_nav"])))
-                for kind in ["daily_nav", "monthly", "trades", "holdings", "blocked_events", "stale_marks"]:
+    start = "201505"
+    for bp in [5, 10]:
+        cfg = CostConfig(slippage_rate=bp / 10000)
+        for name, q, cm, safe in [
+            ("planD_bond50_gold50", fixed, fixed_cmap, True),
+            ("ep_only", epmap, None, False),
+            ("dyn3_cash", qmap, cmap, False),
+            ("dyn3_bond50_gold50", qmap, cmap, True),
+        ]:
+            sched = schedule(start, q, cm, safe)
+            result = run_backtest(sched, market, calendar, cfg)
+            monthly_recon = independent_reconstruct_ledger(result["monthly"], result["trades"], result["holdings"])
+            day_recon = annotate_and_reconstruct(result, market, sched)
+            key = f"{start}_{name}_{bp}bp"
+            checks[key] = dict(monthly=monthly_recon, daily=day_recon)
+            metrics = compute_metrics(result["monthly"], result["daily_nav"])
+            returns = [
+                b / a - 1.0
+                for a, b in zip([1.0] + [r["nav"] for r in result["daily_nav"][:-1]], [r["nav"] for r in result["daily_nav"]])
+            ]
+            assert abs(metrics["sharpe_daily"] - statistics.mean(returns) / statistics.stdev(returns) * math.sqrt(252)) < 1e-10
+            metrics.update(
+                calmar_daily=(metrics["annualized_return"] / abs(metrics["max_drawdown_daily"]))
+                if metrics["max_drawdown_daily"] < 0
+                else 0.0,
+                cagr_trading_days=(1.0 + metrics["total_return"]) ** (252.0 / len(returns)) - 1.0,
+                annual_arithmetic_mean=statistics.mean(returns) * 252.0,
+                daily_sharpe=statistics.mean(returns) / statistics.stdev(returns),
+                avg_equity_weight=statistics.mean(r["stock_weight"] for r in result["daily_nav"]),
+                avg_bond_weight=statistics.mean(r["bond_weight"] for r in result["daily_nav"]),
+                avg_gold_weight=statistics.mean(r["gold_weight"] for r in result["daily_nav"]),
+            )
+            summary.append(dict(horizon=start + "-202512", strategy=name, slippage_bp=bp, etf_cost_bp=6, **metrics))
+            if bp == 5:
+                yearly_rows.append(dict(horizon=start + "-202512", strategy=name, **yearly_returns(result["daily_nav"])))
+            for kind in ["daily_nav", "monthly", "trades", "holdings", "blocked_events", "stale_marks"]:
+                if name == "planD_bond50_gold50" and kind in ("daily_nav", "monthly"):
+                    write_csv(controls / f"{key}_{kind}.csv", result[kind])
+                else:
                     save(key + "_" + kind + ".csv", result[kind])
-                for step in sched:
-                    for c, w in step["targets"].items():
-                        account_rows.append(
-                            dict(account=key, return_month=step["return_month"], exec_date=step["exec_date"], ts_code=c, target_weight=w)
-                        )
-                print(
-                    f"{key:32s} | total={metrics['total_return']:+7.2%}, CAGR={metrics['annualized_return']:+6.2%}, "
-                    f"vol={metrics['annualized_vol_daily']:5.2%}, Sh={metrics['sharpe_daily']:+.3f}, "
-                    f"MDD={metrics['max_drawdown_daily']:+6.2%}, Calmar={metrics['calmar_daily']:.3f}, "
-                    f"turn={metrics['avg_monthly_two_way_turnover']:5.1%}",
-                    flush=True,
-                )
+            for step in sched:
+                for c, w in step["targets"].items():
+                    account_rows.append(
+                        dict(account=key, return_month=step["return_month"], exec_date=step["exec_date"], ts_code=c, target_weight=w)
+                    )
+            print(
+                f"{key:32s} | total={metrics['total_return']:+7.2%}, CAGR={metrics['annualized_return']:+6.2%}, "
+                f"vol={metrics['annualized_vol_daily']:5.2%}, Sh={metrics['sharpe_daily']:+.3f}, "
+                f"MDD={metrics['max_drawdown_daily']:+6.2%}, Calmar={metrics['calmar_daily']:.3f}, "
+                f"turn={metrics['avg_monthly_two_way_turnover']:5.1%}",
+                flush=True,
+            )
 
     save("summary.csv", summary)
     save("yearly_5bp.csv", yearly_rows)
@@ -510,7 +543,7 @@ def run() -> None:
         etf_execution_boundary="Exact positive-volume adjusted open/close dates covered; no ETF historical limit/suspension/order-book records supplied. Opening execution is a stated proxy, not certified fill.",
         exit_overlay=overlay,
         early_horizons_conditional=True,
-        late_horizon="2019 fresh cash start; no held legacy exit positions",
+        late_horizon="2019 segment inherits year-end 2018 holdings",
         etf_fee_sensitivity="ETF one-way total fixed 6bp; stock slippage 5/10bp",
         metric_basis="rf=0; sample std ddof=1; Sharpe daily sqrt252; main CAGR complete calendar months; alternate trading-day CAGR separately",
         code_hashes={
@@ -519,7 +552,7 @@ def run() -> None:
         },
     )
     (OUT / "verification.json").write_text(json.dumps(verification, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\nDONE. All 18 accounts verified. Max daily recon err = {max_day_err:.3e}", flush=True)
+    print(f"\nDONE. All {len(checks)} accounts verified. Max daily recon err = {max_day_err:.3e}", flush=True)
 
 
 if __name__ == "__main__":

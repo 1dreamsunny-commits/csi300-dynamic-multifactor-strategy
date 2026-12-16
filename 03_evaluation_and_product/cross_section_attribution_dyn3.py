@@ -1,4 +1,4 @@
-"""2019-2025 月度横截面 OLS 收益归因与累计净值闭合检验脚本。"""
+"""2015.05-2025.12 月度横截面 OLS 收益归因与累计净值闭合检验脚本。"""
 
 import sys as _sys
 from pathlib import Path as _Path
@@ -94,14 +94,14 @@ def load_prices(codes):
                 else [Path(__import__("run_dyn3_unified").ETF_ROOT) / f"{c}_{'fund_daily' if kind == 'daily' else 'fund_adj'}.csv"]
             )
             for p in paths:
-                if c not in ETFS and p.name[:4].isdigit() and int(p.name[:4]) < 2018:
+                if c not in ETFS and p.name[:4].isdigit() and int(p.name[:4]) < 2015:
                     continue
                 sources.append(p)
                 for r in read_csv(p):
                     if r["ts_code"] != c:
                         raise ValueError(f"Wrong quote code {p}")
                     d = r["trade_date"]
-                    if d < "20181201":
+                    if d < "20150401":
                         continue
                     if d in table and table[d] != r:
                         raise ValueError("Conflicting quote rows")
@@ -126,16 +126,27 @@ def load_prices(codes):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    panel = [r for r in read_csv(SOURCE / "factors.csv") if r["return_month"] >= "201901"]
+    panel = [r for r in read_csv(SOURCE / "factors.csv") if r["return_month"] >= "201505"]
     groups = defaultdict(list)
     for r in panel:
         groups[r["return_month"]].append(r)
 
-    prefix = "201901_dyn3_bond50_gold50_5bp"
+    prefix = "201505_dyn3_bond50_gold50_5bp"
     monthly = read_csv(SOURCE / f"{prefix}_monthly.csv")
     trades = read_csv(SOURCE / f"{prefix}_trades.csv")
     codes = {r["ts_code"] for r in panel} | {r["ts_code"] for r in trades}
     prices, sources = load_prices(codes)
+
+    # Match the same conditional exit quotes used in the historical ledger.
+    overlay = SOURCE / "local_exit_overlay.json"
+    sources.append(overlay)
+    for row in json.loads(overlay.read_text(encoding="utf-8"))["rows"]:
+        if row["ts_code"] in prices:
+            dates, marks = prices[row["ts_code"]]
+            factor = float(row["overlay_factor"])
+            marks[row["exit_date"]] = (float(row["raw_open"]) * factor,
+                                       float(row["raw_close"]) * factor)
+            dates[:] = sorted(marks)
 
     def mark(c, d, field):
         ds, vs = prices[c]
@@ -169,9 +180,15 @@ def main():
             y.append(vs[end][1] / vs[ed][0] - 1.0)
         if len(rows) < 50:
             raise ValueError(f"Insufficient matched cross section {rm}")
-        fit = fit_cross_section([[float(r[k]) for k in FEATURES] for r in rows], y)
+        # No momentum estimate exists in the first three months.
+        fallback = {r["mom_fallback"] for r in rows}
+        if fallback not in ({"True"}, {"False"}):
+            raise ValueError(f"Inconsistent fallback flags for {rm}")
+        features = FEATURES[:2] if fallback == {"True"} else FEATURES
+        terms = ["intercept", "ep", "accrual", "ramom"][:len(features) + 1]
+        fit = fit_cross_section([[float(r[k]) for k in features] for r in rows], y)
         index = {r["ts_code"]: i for i, r in enumerate(rows)}
-        for j, name in enumerate(["intercept", "ep", "accrual", "ramom"]):
+        for j, name in enumerate(terms):
             se = float(fit["stderr_hc1"][j])
             coef = float(fit["beta"][j])
             coefficients.append(
@@ -197,7 +214,7 @@ def main():
                     ts_code=r["ts_code"],
                     ep_z=fit["X"][i, 1],
                     accrual_z=fit["X"][i, 2],
-                    ramom_z=fit["X"][i, 3],
+                    ramom_z=fit["X"][i, 3] if "ramom" in terms else None,
                     realized_open_to_close=y[i],
                     fitted=float(fit["X"][i] @ fit["beta"]),
                     residual=float(fit["residual"][i]),
@@ -226,7 +243,7 @@ def main():
             elif c in index:
                 i = index[c]
                 regression_stock_weight += w
-                for j, name in enumerate(["intercept", "ep", "accrual", "ramom"]):
+                for j, name in enumerate(terms):
                     contribution[name] += w * fit["X"][i, j] * fit["beta"][j]
                 contribution["stock_residual"] += w * fit["residual"][i]
             else:
@@ -251,6 +268,8 @@ def main():
         prev_nav = float(month["month_end_nav"])
         prev_end = end
 
+    if len(attributions) != 128:
+        raise ValueError("Expected the full 128-month ledger")
     linked = link_contributions([{k: r[k] for k in COMPONENTS} for r in attributions])
     assert abs(sum(linked.values()) - (prev_nav - 1.0)) < 1e-9
     write_csv(OUT / "coefficients.csv", coefficients)
@@ -266,7 +285,7 @@ def main():
         linked_net_return=sum(linked.values()),
         actual_net_return=prev_nav - 1.0,
         linked_components=linked,
-        factor_exposure="z-scored contemporaneously known factor rank scores (EP, Low Accruals, Risk-Adjusted Momentum); sample std ddof=1",
+        factor_exposure="z-scored contemporaneously known factor rank scores (EP, Low Accruals, Risk-Adjusted Momentum when available); sample std ddof=1",
         regression="Monthly OLS across eligible contemporaneous CSI300 stocks with exact execution-open/month-end-close quotes; HC1 descriptive errors",
         course_reference="lecture05 physical pages 12/30/83/86",
         source_hashes={

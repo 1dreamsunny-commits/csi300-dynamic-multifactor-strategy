@@ -35,7 +35,7 @@ csi300_dyn3_strategy/
 ├── 02_portfolio_and_backtest/        # 第二/三层与主回测：逆波配权、影子波控、22资产自融资回测引擎
 ├── 03_evaluation_and_product/        # 横截面OLS归因、配对稳健性检验、产品费率/容量估算与出图
 ├── 04_live_2026_and_order/           # 2026 年连续影子续算与 2026-12-04 首次模拟建仓核验
-├── tests/                            # 7 个核心模块单元测试（42 用例）
+├── tests/                            # 核心模块单元测试
 │
 ├── experiments/                      # 应计因子核心模块
 └── 项目管理/                         # 数据使用和合成配置
@@ -51,52 +51,34 @@ pip install -r requirements.txt
 ```
 
 ### 2. 数据目录说明
-公开版仅提供代码与配置。行情、财报、派生面板、历史持仓和图表需自行准备，克隆仓库后无法直接重跑完整回测。请使用有权访问的数据，勿提交个人 Token。
+公开版仅提供代码与配置。需自行准备行情、财报及基础数据，克隆仓库后无法直接重跑完整回测。请使用有权访问的数据，勿提交个人 Token。
 
 - **沪深 300 历史行情与财报库**：`01_data_and_factors/fundamental_factors.py` 中的 `DEFAULT_DATA_ROOT`（默认 `D:/spyder/data/csi300`）。可使用个人 Tushare Token 运行 `01_data_and_factors/` 下的 `download_csi300_data.py`、`download_t02_data.py` 与 `extend_csi300_history.py` 下载；另需在 `DEFAULT_DATA_ROOT` 上级目录放置 `trade_calendar.csv` 及 2015–2018 退出股桥接行情文件（`open_sh.csv`、`close_sh.csv`、`vol_sh.csv`、`adj_factor_sh.csv`、`is_st_sh.csv`）。
 - **国债与黄金 ETF 行情库**：`02_portfolio_and_backtest/run_dyn3_unified.py` 中的 `ETF_ROOT`（默认 `D:/spyder/data/etf_safe_haven`），存放 `511010.SH` 与 `518880.SH` 的 `fund_daily` / `fund_adj` 数据。
 - **行业基础信息表**：`01_data_and_factors/sector_mapping.py` 中的 `STOCK_BASIC_PATH`（默认 `D:/spyder/data/csi300_live/meta/stock_basic.csv`），来自 Tushare `stock_basic` 接口。
-- **需另行准备的前置与对照数据**：
-  - `data_audit/t04b_targets_2015_2025/all_period_eligibility_scores.csv`（历史月度资格与 EP 面板，可由 `01_data_and_factors/run_t04b_targets.py` 生成）；
-  - `experiments/momentum_alpha_20261202/targets.csv` 与 `data_audit/planD_unified_20261203/`（独立 EP 基准与静态固定权重对照数据，可通过 `rebuild_controls.py` 核验持仓重建）；
-  - `data_live/planD_2026/` 与 `data_live/dyn3_asof_20261204/`（2026 连续续算本地缓存；如需更新增量数据，可运行 `prepare_planD_live_2026.py --download --prompt-token` 与 `run_dyn3_asof_20261204.py`，程序仅在缺失文件时交互式提示输入 Token 且不写入磁盘）。
 
----
+## 四、运行与复核
 
-## 四、运行与复现
+在仓库根目录执行以下命令。
 
-### 1. 运行流程（准备好上述数据后）
 ```bash
-# 运行完整流程：统一22资产回测 -> 横截面归因 -> 配对稳健性 -> 费率容量 -> 2026建仓核验 -> 出图
 python run_strategy_pipeline.py
-
-# 跳过耗时约 3 分钟的 Step 1 全量回测，重跑下游归因、稳健性、费率容量、建仓核验与出图
-# （注：归因、容量测算与部分出图仍需读取外部行情目录）
-python run_strategy_pipeline.py --skip-backtest
 ```
 
-### 2. 分项复核命令（前三项需另备相应输入和历史结果）
-```bash
-# 复算并核验 2026-12-04 首次模拟建仓清单与 12 月逐日净值（误差 4.44e-16）
-python 04_live_2026_and_order/verify_dyn3_asof_20261204.py
+默认流程从原始数据生成历史资格面板、EP 单因子与静态对照持仓，再计算连续账户、归因、稳健性、产品费用、容量和图表。首次运行无需旧版回测结果或 2026 年模拟建仓缓存。
 
-# 复算绩效指标表、40组504日配对子区间检验与头部赢家集中度诊断
-python 03_evaluation_and_product/evaluate_dyn3_lecture09.py
+已有本版完整回测输出时，可用 `python run_strategy_pipeline.py --skip-backtest` 重算下游分析。若需要另行核验 2026 年模拟建仓，可在具备对应本地缓存后添加 `--verify-live`。单元测试命令为 `python -m unittest discover -s tests`。
 
-# 离线核验 EP 基准与静态对照持仓重建
-python rebuild_controls.py
+## 五、连续账户回测结果
 
-# 运行单元测试（合成数据用例无需外部目录；RealData 用例需外部行情目录）
-python -m unittest discover -s tests
-```
+2015 年 5 月建仓，持续运行至 2025 年 12 月。先计算逐日收益，再按月划分前后两段。后期以 2018 年末净值为基准，保留原持仓及跨年隔夜收益。两段累计收益按复利衔接。下表采用股票滑点 5 bp、ETF 单边成本 6 bp，未扣产品管理费与业绩报酬。
 
----
+| 期间 | 月数 | 策略累计收益 | 年化收益 | 日频夏普 | 最大回撤 | 沪深300价格指数累计收益 |
+|---|---:|---:|---:|---:|---:|---:|
+| 2015.05—2025.12 | 128 | +285.47% | 13.48% | 0.876 | −24.30% | −2.68% |
+| 2015.05—2018.12 | 44 | +16.93% | 4.36% | 0.335 | −23.35% | −36.72% |
+| 2019.01—2025.12 | 84 | +229.67% | 18.58% | 1.205 | −13.53% | +53.79% |
 
-## 五、核心回测结果（5bp 股票滑点 / 6bp ETF 单边成本）
-
-| 区间 | 策略 | 累计净收益 | 年化收益 (5/10bp) | 日频夏普 (5/10bp) | Sortino | 最大回撤 |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| `201505–202512` | `dyn3_bond50_gold50` | `+285.47%` | `13.48% / 12.99%` | `0.876 / 0.849` | `1.254` | `-24.30%` |
-| `201901–202512` | `dyn3_bond50_gold50` | **`+229.41%`** | **`18.57% / 18.02%`** | **`1.205 / 1.175`** | **`1.781`** | **`-13.53%`** |
-| `201901–202512` | `ep_only`（单因子基准） | `+98.71%` | `10.31% / 10.15%` | `0.670 / 0.662` | `1.015` | `-24.97%` |
-| `201901–202512` | 沪深300价格指数 | `+53.50%` | `6.31%` | `0.428` | `0.619` | `-45.60%` |
+- 分段指标见 `data_audit/dyn3_unified_20261203/lecture09_metrics.csv`，滑点压力测试见同目录 `continuous_stress.csv`。
+- 横截面归因覆盖 128 个月、34,960 个股票月度观测。前 3 个月采用价值和低应计两因子，其余 125 个月加入风险调整动量。累计归因核对见 `data_audit/dyn3_cross_section_20261203/verification.json`。
+- 产品模拟仅使用后期 84 个月。标准双费后年化收益为 13.60%，容量分析涵盖 2,283 笔有效交易。

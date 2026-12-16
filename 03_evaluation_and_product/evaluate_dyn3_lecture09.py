@@ -102,22 +102,56 @@ def load_series(start: str) -> dict[str, tuple[list[str], np.ndarray, int]]:
     return out
 
 
-def main() -> None:
-    metric_rows = []
-    for start in ["201505", "201601", "201901"]:
-        series = load_series(start)
-        print(f"\n=== Lecture 09 Standard Table ({start}-202512, 5bp stock / 6bp ETF) ===")
-        for name in ["dyn3_bond50_gold50", "dyn3_cash", "planD_bond50_gold50", "ep_only", "csi300"]:
-            _, rets, nm = series[name]
-            m = lecture09_metrics(rets, nm)
-            metric_rows.append(dict(horizon=f"{start}-202512", strategy=name, **m))
-            print(
-                f"  {name:20s} | Sh={m['sharpe']:+.3f} | CAGR(m)={m['cagr_months']:+6.2%} | CAGR(252)={m['cagr_252']:+6.2%} | "
-                f"Vol={m['ann_vol']:5.2%} | Sortino={m['sortino']:+.3f} | MDD={m['max_drawdown']:+6.2%} | CVaR95={m['cvar_95']:5.2%}"
-            )
-    write_csv(DYN3 / "lecture09_metrics.csv", metric_rows)
+PERIODS = (("201505", "202512", 128), ("201505", "201812", 44), ("201901", "202512", 84))
 
+
+def segment(dates, returns, start, end):
+    # Returns are calculated BEFORE slicing so the first overnight P&L survives.
+    from bisect import bisect_left, bisect_right
+    lo = bisect_left(dates, start + "01")
+    hi = bisect_right(dates, end + "31")
+    if lo >= hi or dates[lo][:6] != start or dates[hi - 1][:6] != end:
+        raise ValueError(f"Incomplete segment {start}-{end}")
+    return dates[lo:hi], returns[lo:hi]
+
+
+def main() -> None:
     s15 = load_series("201505")
+    reference = s15["dyn3_bond50_gold50"][0]
+    if reference != sorted(set(reference)):
+        raise ValueError("Invalid trading calendar")
+    metric_rows, pressure = [], []
+    for name, (dates, returns, _) in s15.items():
+        if dates != reference:
+            raise ValueError(f"Calendar mismatch: {name}")
+        folder = PLAND if name == "planD_bond50_gold50" else DYN3
+        monthly = [] if name == "csi300" else read_csv(folder / f"201505_{name}_5bp_monthly.csv")
+        for start, end, count in PERIODS:
+            days, part = segment(dates, returns, start, end)
+            if len({d[:6] for d in days}) != count:
+                raise ValueError(f"Missing month in {name}")
+            m = lecture09_metrics(part, count)
+            turn = [float(r["two_way_turnover_ratio"]) for r in monthly if start <= r["return_month"] <= end]
+            if name != "csi300" and len(turn) != count:
+                raise ValueError(f"Missing turnover in {name}")
+            metric_rows.append(dict(horizon=f"{start}-{end}", strategy=name, months=count,
+                                    avg_monthly_two_way_turnover=statistics.mean(turn) if turn else None,
+                                    calmar=m["cagr_months"] / abs(m["max_drawdown"]) if m["max_drawdown"] else None,
+                                    **m))
+            print(f"{start}-{end} {name}: {m['total_return']:+.2%}, CAGR {m['cagr_months']:.2%}")
+            if name in ("dyn3_bond50_gold50", "dyn3_cash"):
+                pressure.append(dict(horizon=f"{start}-{end}", strategy=name, slippage_bp=5, **m))
+    stress = read_csv(DYN3 / "201505_dyn3_bond50_gold50_10bp_daily_nav.csv")
+    if [r["date"] for r in stress] != reference:
+        raise ValueError("Stress calendar mismatch")
+    returns = daily_returns_from_nav([float(r["nav"]) for r in stress])
+    for start, end, count in PERIODS:
+        _, part = segment(reference, returns, start, end)
+        pressure.append(dict(horizon=f"{start}-{end}", strategy="dyn3_bond50_gold50",
+                             slippage_bp=10, **lecture09_metrics(part, count)))
+    write_csv(DYN3 / "lecture09_metrics.csv", metric_rows)
+    write_csv(DYN3 / "continuous_stress.csv", pressure)
+
     dates = s15["dyn3_bond50_gold50"][0]
     n_days = len(dates)
     win_len = 504
@@ -183,7 +217,7 @@ def main() -> None:
         obs_by_m = {}
         for r in read_csv(obs_path):
             obs_by_m[(r["return_month"], r["ts_code"])] = float(r["realized_open_to_close"])
-        holdings = read_csv(DYN3 / "201901_dyn3_bond50_gold50_5bp_holdings.csv")
+        holdings = read_csv(DYN3 / "201505_dyn3_bond50_gold50_5bp_holdings.csv")
         by_m = {}
         for h in holdings:
             if h["ts_code"] in ("511010.SH", "518880.SH"):
@@ -197,6 +231,8 @@ def main() -> None:
                 rets_s.sort()
                 full_ew.append(statistics.mean(rets_s))
                 trim2_ew.append(statistics.mean(rets_s[:-2]))
+        if len(full_ew) != 128:
+            raise ValueError("Rebuild full-period attribution before concentration analysis")
         cagr_full = math.prod(1.0 + x for x in full_ew) ** (12.0 / len(full_ew)) - 1.0
         cagr_trim2 = math.prod(1.0 + x for x in trim2_ew) ** (12.0 / len(trim2_ew)) - 1.0
         outlier_summary = dict(
@@ -205,12 +241,12 @@ def main() -> None:
             ex_top2_monthly_winners_cagr=cagr_trim2,
             note=(
                 "Ex-post concentration diagnostic removing the 2 highest-return stocks each month "
-                "(Lecture 09 p.31-32): EW CAGR drops from +13.99% to -7.21%, indicating right-skewed "
+                f"(Lecture 09 p.31-32): EW CAGR {cagr_full:+.2%} vs {cagr_trim2:+.2%}, indicating right-skewed "
                 "returns with material reliance on top monthly winners (ex-post trimming also introduces "
                 "selection bias, so this serves as a concentration risk diagnostic rather than proof of invalidity)."
             ),
         )
-        print(f"\n=== Lecture 09 Outlier Check (2019-2025 stock sleeve) ===\n  Full EW CAGR={cagr_full:+.2%} | Ex-Top2 Winners Each Month={cagr_trim2:+.2%}")
+        print(f"\n=== Lecture 09 Outlier Check (201505-202512 stock sleeve) ===\n  Full EW CAGR={cagr_full:+.2%} | Ex-Top2 Winners Each Month={cagr_trim2:+.2%}")
 
     report = dict(
         course_reference="lecture09_backtest_performance.pdf (p.6 metrics, p.31-32 outlier check, p.67-72 & p.90-92 paired subperiod evaluation)",

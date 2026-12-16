@@ -25,5 +25,23 @@ class TestPerformanceMetrics(unittest.TestCase):
         self.assertAlmostEqual(result['total_return'], -0.1)
 
 
+class TestContinuousAccount(unittest.TestCase):
+    def test_first_day_carries_overnight_return(self):
+        from evaluate_dyn3_lecture09 import segment, daily_returns_from_nav
+        from run_t07_product_analysis import product_window, simulate_product_fees
+        dates = ["20181228", "20190102", "20190103"]
+        navs = [1.20, 1.08, 1.32]
+        _, returns = segment(dates, daily_returns_from_nav(navs), "201901", "201901")
+        self.assertAlmostEqual(returns[0], -0.10)
+        window = product_window([dict(date=d, nav=v) for d, v in zip(dates, navs)])
+        self.assertAlmostEqual(window[0]["nav"], 0.90)
+        self.assertAlmostEqual(simulate_product_fees(window, 0, 0)["total_return"], 0.10)
+
+    def test_incomplete_horizon_fails(self):
+        from evaluate_dyn3_lecture09 import segment
+        with self.assertRaises(ValueError):
+            segment(["20190201"], [0.0], "201901", "201902")
+
+
 if __name__ == '__main__':
     unittest.main()

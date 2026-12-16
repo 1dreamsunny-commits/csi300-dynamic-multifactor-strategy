@@ -284,9 +284,12 @@ def main() -> None:
 
     first_prior_path = ROOT / "data_audit" / "delayed_start_2015" / "first_signal_scores.csv"
     archived_panel = OUT_DIR / "all_period_eligibility_scores.csv"
+    # Historical snapshots are optional cross-checks, not inputs to scoring.
+    archived_rows = read_csv(archived_panel) if archived_panel.exists() else []
     first_prior_rows = (read_csv(first_prior_path) if first_prior_path.exists() else
-                        [r for r in read_csv(archived_panel) if r["formation_date"] == "20150430"])
-    assert len(first_prior_rows) == 300
+                        [r for r in archived_rows if r["formation_date"] == "20150430"])
+    if first_prior_path.exists() or archived_panel.exists():
+        assert len(first_prior_rows) == 300
     first_new_lookup = {r["ts_code"]: r for r in by_date["20150430"]}
     first_mismatches = []
     for old in first_prior_rows:
@@ -307,8 +310,9 @@ def main() -> None:
 
     prior72_path = ROOT / "data_audit" / "t04a_lowvol" / "stock_scores.csv"
     prior72_rows = (read_csv(prior72_path) if prior72_path.exists() else
-                    [r for r in read_csv(archived_panel) if "202001" <= r["return_month"] <= "202512"])
-    assert len(prior72_rows) == 72 * 300
+                    [r for r in archived_rows if "202001" <= r["return_month"] <= "202512"])
+    if prior72_path.exists() or archived_panel.exists():
+        assert len(prior72_rows) == 72 * 300
     new_lookup = {(r["formation_date"], r["ts_code"]): r for r in scored_rows}
     prior72_diffs = []
     for old in prior72_rows:
@@ -457,8 +461,8 @@ def main() -> None:
     ]
 
     verification = {
-        "first_period_reference": str(first_prior_path if first_prior_path.exists() else archived_panel),
-        "last_72_reference": str(prior72_path if prior72_path.exists() else archived_panel),
+        "first_period_reference": str(first_prior_path if first_prior_path.exists() else archived_panel) if first_prior_rows else None,
+        "last_72_reference": str(prior72_path if prior72_path.exists() else archived_panel) if prior72_rows else None,
         "task": "T04-b_full_128m_pit_and_targets",
         "composition_version": COMP_VERSION,
         "data_policy_version": data_cfg["version"],
@@ -496,7 +500,7 @@ def main() -> None:
             "ep50_lv50_tie_at_cutoff_periods": sum(s["tie_at_cutoff"] for s in res_summaries),
         },
         "consistency_checks": {
-            "prior_first_period_20150430_exact_match": len(first_mismatches) == 0,
+            "prior_first_period_20150430_exact_match": len(first_mismatches) == 0 if first_prior_rows else None,
             "prior_72_periods_2020_2025_checked_rows": len(prior72_rows),
             "prior_72_periods_diff_count": len(prior72_diffs),
             "prior_72_periods_diff_sample": prior72_diffs[:10],

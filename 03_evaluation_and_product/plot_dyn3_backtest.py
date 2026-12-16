@@ -19,7 +19,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 from matplotlib.ticker import PercentFormatter
-from backtest_engine import compute_metrics
+
 from run_t04c_net_backtest import load_csi300_index
 from fundamental_factors import DEFAULT_DATA_ROOT
 
@@ -67,35 +67,20 @@ def lecture09_lookup():
 
 
 def dataset(start: str):
+    from evaluate_dyn3_lecture09 import load_series, segment
     result = {}
-    for model, short in [("dyn3_bond50_gold50", "dyn3"), ("ep_only", "ep")]:
-        key = f"{start}_{model}_5bp"
-        ds = read(SOURCE / f"{key}_daily_nav.csv")
-        ms = read(SOURCE / f"{key}_monthly.csv")
-        result[short] = dict(daily=ds, monthly=ms, metrics=compute_metrics(ms, ds))
-    first = result["dyn3"]["monthly"][0]["exec_date"]
-    last = result["dyn3"]["monthly"][-1]["end_date"]
-    bars = load_csi300_index(DEFAULT_DATA_ROOT, first, last)
-    base = bars[first][0]
-    ds = [dict(date=d, return_month=d[:6], nav=values[1] / base) for d, values in sorted(bars.items())]
-    ms = []
-    prev = 1.0
-    for m in result["dyn3"]["monthly"]:
-        nv = bars[m["end_date"]][1] / base
-        ms.append(
-            dict(
-                return_month=m["return_month"],
-                monthly_return=nv / prev - 1.0,
-                two_way_turnover_ratio=0,
-                commission=0,
-                stamp_duty=0,
-                slippage=0,
-                total_cost=0,
-                blocked_count=0,
-            )
-        )
-        prev = nv
-    result["index"] = dict(daily=ds, monthly=ms, metrics=compute_metrics(ms, ds))
+    series = load_series("201505")
+    for model, short in [("dyn3_bond50_gold50", "dyn3"), ("ep_only", "ep"), ("csi300", "index")]:
+        days, returns, _ = series[model]
+        days, returns = segment(days, returns, start, "202512")
+        ds = [dict(date=d, nav=v) for d, v in zip(days, np.cumprod(1 + returns))]
+        ends = {r["date"][:6]: r["nav"] for r in ds}
+        previous = 1.0
+        ms = []
+        for month, nav in ends.items():
+            ms.append(dict(return_month=month, monthly_return=nav / previous - 1))
+            previous = nav
+        result[short] = dict(daily=ds, monthly=ms)
     return result
 
 
@@ -258,7 +243,7 @@ def attribution_figures():
     fig, (ax, quality) = plt.subplots(2, 1, figsize=(14, 8), sharex=True, gridspec_kw={"height_ratios": [2, 1]})
     for name, label, color in [("ep", "价值 EP", "#3975A4"), ("accrual", "低应计质量", "#C58436"), ("ramom", "风险调整动量 M/σ", "#7762A4")]:
         values = {r["return_month"]: float(r["coefficient"]) for r in coefficients if r["factor"] == name}
-        ax.plot(dates, [values[m] for m in months], color=color, lw=1.4, label=label)
+        ax.plot(dates, [values.get(m, np.nan) for m in months], color=color, lw=1.4, label=label)
     ax.axhline(0, color="#969CA2", lw=0.7)
     ax.legend(ncol=3, loc="upper left")
     ax.set_ylabel("当月截面因子系数")
@@ -269,15 +254,15 @@ def attribution_figures():
     quality.bar(dates, [rs[m] for m in months], width=20, color="#7894AA")
     quality.set_ylabel("截面 R²")
     quality.set_ylim(0, max(0.25, max(rs.values()) * 1.12))
-    quality.set_title("b  三项秩分暴露的当期解释度", loc="left", fontsize=11)
+    quality.set_title("b  当期可用因子的当期解释度", loc="left", fontsize=11)
     quality.xaxis.set_major_locator(mdates.YearLocator())
     quality.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
     for a in [ax, quality]:
         a.grid(axis="y", color="#E5E8EB", lw=0.6)
-    fig.suptitle("dyn3 横截面因子收益与解释度｜84个月", fontsize=17, weight="bold", x=0.07, ha="left")
+    fig.suptitle("dyn3 横截面因子收益与解释度｜128个月", fontsize=17, weight="bold", x=0.07, ha="left")
     fig.text(0.07, 0.025, "暴露为当期因子排名分数的截面标准化值；系数用于事后解释，不是交易时已知收益，也不代表因果关系。", fontsize=9, color="#606970")
     fig.subplots_adjust(left=0.08, right=0.97, top=0.88, bottom=0.11, hspace=0.28)
-    save(fig, "04_横截面因子收益_2019_2025", axes=[ax, quality], ids=["factor_returns", "r_squared"])
+    save(fig, "04_横截面因子收益_2015_2025", axes=[ax, quality], ids=["factor_returns", "r_squared"])
 
     rows = read(ATTR / "linked_contributions.csv")
     names = {
@@ -307,14 +292,14 @@ def attribution_figures():
         ax.text(v + extent * 0.018 if v >= 0 else v - extent * 0.018, yi, f"{v:+.3f}", ha="left" if v >= 0 else "right", va="center", fontsize=10)
     total_gain = sum(values)
     ax.set_xlabel("累计净值增量贡献（初始资金 = 1）")
-    ax.set_title(f"dyn3 累计收益的可加总归因｜2019—2025（合计 {total_gain:+.3f}）", loc="left", fontsize=16, weight="bold", pad=18)
+    ax.set_title(f"dyn3 累计收益的可加总归因｜2015.05—2025（合计 {total_gain:+.3f}）", loc="left", fontsize=16, weight="bold", pad=18)
     fig.text(0.14, 0.025, f"按每月期初累计净值衔接贡献；所有分项之和精确等于账户累计净收益（{total_gain:+.2%}）。截距按实际股票暴露缩放，ETF 与费用单列。", fontsize=9, color="#606970")
     fig.subplots_adjust(left=0.15, right=0.96, top=0.90, bottom=0.11)
-    save(fig, "05_累计收益归因_2019_2025", axes=[ax])
+    save(fig, "05_累计收益归因_2015_2025", axes=[ax])
 
 
 def allocation():
-    ds = read(SOURCE / "201901_dyn3_bond50_gold50_5bp_daily_nav.csv")
+    ds = read(SOURCE / "201505_dyn3_bond50_gold50_5bp_daily_nav.csv")
     dates = [datetime.strptime(r["date"], "%Y%m%d") for r in ds]
     fig, ax = plt.subplots(figsize=(14, 5.4))
     values = [[float(r[k]) for r in ds] for k in ["stock_weight", "bond_weight", "gold_weight", "cash_weight"]]
@@ -326,7 +311,7 @@ def allocation():
     fig.text(0.07, 0.94, "dyn3 股债金实际仓位｜月末调仓、月内自然漂移", fontsize=17, weight="bold")
     ax.legend(loc="lower left", ncol=4, bbox_to_anchor=(0, 1.02), fontsize=10)
     fig.subplots_adjust(left=0.07, right=0.98, top=0.76, bottom=0.13)
-    save(fig, "06_股债金实际配置_2019_2025", axes=[ax])
+    save(fig, "06_股债金实际配置_2015_2025", axes=[ax])
 
 
 def lecture09_robustness_and_weights():
@@ -389,7 +374,7 @@ def main():
         export=["PNG", "PDF", "SVG"],
     )
     (OUT / "figure_contract.json").write_text(json.dumps(contract, ensure_ascii=False, indent=2), encoding="utf-8")
-    overview("201901", "01_主回测_2019_2025", l9)
+    overview("201901", "01_后期_2019_2025", l9)
     overview("201505", "02_长区间回测_2015_2025", l9)
     monthly_table()
     attribution_figures()

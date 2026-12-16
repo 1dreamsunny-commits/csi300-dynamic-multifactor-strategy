@@ -115,10 +115,10 @@ def simulate_product_fees(
 def estimate_aum_capacity() -> dict:
     cal = load_market_calendar()
     cal_idx = {d: i for i, d in enumerate(cal)}
-    trades = read_csv(DYN3_DIR / "201901_dyn3_bond50_gold50_5bp_trades.csv")
-    daily_nav = {r["date"]: float(r["nav"]) for r in read_csv(DYN3_DIR / "201901_dyn3_bond50_gold50_5bp_daily_nav.csv")}
+    trades = read_csv(DYN3_DIR / "201505_dyn3_bond50_gold50_5bp_trades.csv")
+    daily_nav = {r["date"]: float(r["nav"]) for r in read_csv(DYN3_DIR / "201505_dyn3_bond50_gold50_5bp_daily_nav.csv")}
 
-    stock_trades = [t for t in trades if t["ts_code"] not in ("511010.SH", "518880.SH")]
+    stock_trades = [t for t in trades if t["return_month"] >= "201901" and t["ts_code"] not in ("511010.SH", "518880.SH")]
     codes = sorted({t["ts_code"] for t in stock_trades})
 
     amt_by_code: dict[str, dict[str, float]] = {}
@@ -182,7 +182,7 @@ def estimate_aum_capacity() -> dict:
         p = ETF_ROOT / f"{etf}_fund_daily.csv"
         rows = [r for r in read_csv(p) if r["trade_date"] >= "20190101"]
         amts = [float(r["amount"]) * 1000.0 for r in rows if r.get("amount") and float(r["amount"]) > 0]
-        etf_adv[etf] = statistics.median(amts) / 1e8 if amts else 0.0
+        etf_adv[etf] = statistics.median(amts) / 1e8 if amts else None
 
     scenarios = []
     base_strict_med = statistics.median(monthly_caps_1pct_1d)
@@ -241,7 +241,7 @@ def plot_t07(fee_curves_19: dict[str, list[float]], dates_19: list[str], cap_inf
     v_std = [p["p10_practical_median_yi"] for p in picks]
     v_buf = [p["buf_k30_estimated_yi"] for p in picks]
     b1 = ax2.bar(x - w / 2, v_std, w, color="#3975A4", label="现行标准版（dyn3 + 一级行业≤4只）")
-    b2 = ax2.bar(x + w / 2, v_buf, w, color="#8DAA9D", label="大容量缓冲版（叠加 buf_K30）")
+    b2 = ax2.bar(x + w / 2, v_buf, w, color="#8DAA9D", label="潜在扩容（按换手比例推算）")
     for bars in (b1, b2):
         for bar in bars:
             h = bar.get_height()
@@ -268,6 +268,13 @@ def plot_t07(fee_curves_19: dict[str, list[float]], dates_19: list[str], cap_inf
     plt.close(fig)
 
 
+def product_window(ledger):
+    """Start fee accrual at 1, without liquidating the 2018 positions."""
+    base = [r for r in ledger if r["date"].startswith("201812")][-1]
+    scale = float(base["nav"])
+    return [dict(r, nav=float(r["nav"]) / scale) for r in ledger if r["date"] >= "20190101"]
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     fee_specs = [
@@ -281,21 +288,20 @@ def main() -> None:
     fee_curves_19 = {}
     dates_19 = []
 
-    for start in ("201601", "201901"):
-        ds = read_csv(DYN3_DIR / f"{start}_dyn3_bond50_gold50_5bp_daily_nav.csv")
-        if start == "201901":
-            dates_19 = [r["date"] for r in ds]
-        print(f"\n=== Fee Erosion ({start}-202512, dyn3_bond50_gold50 5bp) ===")
-        for key, label, mf, pf, hd in fee_specs:
-            res = simulate_product_fees(ds, mf, pf, hd)
-            if start == "201901":
-                fee_curves_19[key] = res["net_navs"]
-            row = {k: v for k, v in res.items() if k != "net_navs"}
-            fee_rows.append(dict(horizon=f"{start}-202512", fee_plan=key, label=label, mgmt_fee=mf, perf_fee=pf, hurdle=hd, **row))
-            print(
-                f"  {label:28s} | Total={res['total_return']:+7.2%}, CAGR={res['cagr_months']:+6.2%}, "
-                f"Sh={res['sharpe']:+.3f}, Sortino={res['sortino']:+.3f}, MDD={res['max_drawdown']:+6.2%}"
-            )
+    start = "201901"
+    ledger = read_csv(DYN3_DIR / "201505_dyn3_bond50_gold50_5bp_daily_nav.csv")
+    ds = product_window(ledger)
+    dates_19 = [r["date"] for r in ds]
+    print(f"\n=== Fee Erosion ({start}-202512, dyn3_bond50_gold50 5bp) ===")
+    for key, label, mf, pf, hd in fee_specs:
+        res = simulate_product_fees(ds, mf, pf, hd)
+        fee_curves_19[key] = res["net_navs"]
+        row = {k: v for k, v in res.items() if k != "net_navs"}
+        fee_rows.append(dict(horizon=f"{start}-202512", fee_plan=key, label=label, mgmt_fee=mf, perf_fee=pf, hurdle=hd, **row))
+        print(
+            f"  {label:28s} | Total={res['total_return']:+7.2%}, CAGR={res['cagr_months']:+6.2%}, "
+            f"Sh={res['sharpe']:+.3f}, Sortino={res['sortino']:+.3f}, MDD={res['max_drawdown']:+6.2%}"
+        )
 
     write_csv(OUT_DIR / "fee_erosion_summary.csv", fee_rows)
 
@@ -306,7 +312,9 @@ def main() -> None:
         f"  Trades analyzed={cap['trades_analyzed']}, Median Stock ADV20={cap['median_stock_adv20_yi']:.2f}亿元, "
         f"P10 Stock ADV20={cap['p10_stock_adv20_yi']:.2f}亿元"
     )
-    print(f"  ETF Median Daily Turnover: 511010.SH={cap['etf_median_daily_turnover_yi']['511010.SH']:.2f}亿元, 518880.SH={cap['etf_median_daily_turnover_yi']['518880.SH']:.2f}亿元")
+    for code, amount in cap["etf_median_daily_turnover_yi"].items():
+        label = f"{amount:.2f}亿元" if amount is not None else "无成交额字段"
+        print(f"  ETF {code} 日成交额中位数: {label}")
     for s in cap["scenarios"]:
         print(
             f"  Part={s['participation_rate']:4.0%}, Days={s['exec_days']}d | "
